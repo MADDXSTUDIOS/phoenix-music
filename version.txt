@@ -1,5 +1,3 @@
-3.8.1
-Fix: some searches showing Network error
-+ under the heart: add song to a playlist
-Resync button in Settings
-Linked speakers rejoin instantly
+3.8.2
+Works on Phoenix OS: each user keeps their own playlists
+Installed from the Ember Store? It updates from there

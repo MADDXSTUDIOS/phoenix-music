@@ -61,7 +61,7 @@ local version = "2.1"
 -- About info (shown on the About tab)
 local APP = {
   name = "Phoenix Music",
-  version = "3.8.1",
+  version = "3.8.2",
   publisher = "Phoenix Software",
   year = "2026",
   original = "computercraft-streaming-music",
@@ -82,6 +82,13 @@ local SEEK_STEP = 10             -- seconds per arrow-key seek
 local HISTORY_MAX = 50
 local STATE_FILE = ".phoenix_music"  -- saved queue, history and settings
 local LIBRARY_FILE = ".phoenix_library"  -- favourites and playlists
+-- On Phoenix OS each user keeps their own saves in their home folder (most
+-- users can't write to the root of the disk there).
+if phoenix and phoenix.user then
+  local home = "/usr/" .. phoenix.user() .. "/.config/phoenix-music"
+  pcall(fs.makeDir, home)
+  STATE_FILE, LIBRARY_FILE = home .. "/state", home .. "/library"
+end
 local PLAYLIST_MAX, PLAYLIST_TRACKS_MAX = 50, 500
 
 -- Glyphs from the CC font
@@ -251,6 +258,8 @@ end
 -- Reads version.txt from the repo: the first line is the version, the rest
 -- is what's new. Returns { version, notes, newer } or nil and a reason.
 function P.checkUpdate()
+  -- Installed from Phoenix OS's Ember Store: the store keeps it up to date
+  if phoenix and P.self_path:find("opt/", 1, true) then return nil, "Updates come from the Ember Store" end
   local body = P.fetch(P.rawUrl("version.txt"))
   if not body then return nil, "Couldn't reach GitHub" end
   local lines = {}
