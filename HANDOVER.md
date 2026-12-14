@@ -24,7 +24,7 @@ changes.
 
 ---
 
-## 2. Current state (v3.8.1, released 16 Oct 2026)
+## 2. Current state (v3.8.2, December 2026)
 
 ### Built and working (tested in-game by Aaron)
 - **Player tabs:** Playing, Search, Queue, Settings, About. On narrow screens the tabs are "Now / Find / Queue / Set", and About is reached from Settings.
@@ -75,6 +75,17 @@ changes.
 | (CI) | Test hang with several speakers | Skipping busy speakers looped forever; every speaker now waits for room |
 
 ---
+
+### Phoenix OS (from 3.8.2)
+Phoenix Music is in Phoenix OS's **Ember Store** (app list: `MADDXSTUDIOS/EmberStorePhoenixOS`, `apps.cfg`, app id `phoenix-music`). Installed from the store it lives at **`/opt/phoenix-music/main.lua`**. Phoenix OS gives every app a global **`phoenix`** table (`MADDXSTUDIOS/Phoenix-OS`, `system/kernel.lua`, `K.makeApi`); plain CraftOS has none. **Everything Phoenix-specific checks `P.phoenix` (or `P.from_store`), so plain CraftOS behaves exactly as before.**
+- **The store depends on, so don't change without telling Aaron:** the download is **`phoenixmusic.lua` on `main`**, and the **first line of `version.txt` is the version** the store compares with what's installed. Bump it every release or Phoenix users never see the update.
+- **Saves** go to `/usr/<user>/.config/phoenix-music/state` and `/library` (`phoenix.user()`); standard users can't write to the disk root.
+- **Updates:** `P.from_store` (Phoenix and running from `/opt/<id>/main.lua`) makes `P.checkUpdate()` return "Updates come from the Ember Store". Settings and the linked-speaker screen show that line instead of a Check button or an error.
+- **Window:** starts maximised, **51x17 on a standard advanced computer** (2 rows less than normal), bigger on big screens, and can be resized at any time (`term_resize`). Short windows drop spacer rows; narrow *and* short ones drop the restart/shuffle/loop row before the volume; under **26x12** it shows "Make this window bigger".
+- **Palette:** Phoenix draws every window with one shared palette, so `setPaletteColour` is never called there. `X.applyTheme()` sets the `C` colour table from each theme's `.phx` standard colours instead (Dark: black/grey; Midnight: grey with black panels; Light: white/light grey; accents map to orange, blue, green, purple, red, magenta, yellow, cyan).
+- **Taskbar:** `P.setTitle()` calls `phoenix.window.setTitle("<song> - Phoenix Music")` (idle: "Phoenix Music", "Remote - Phoenix Music", "Speaker Link - Phoenix Music").
+- **Mode switches:** `P.relaunch()` uses `phoenix.launch("phoenix-music", args...)` to open a fresh window, then this one closes, instead of a nested `shell.run`.
+- **Tests:** `phoenix`, `phoenix_remote`, `phoenix_link` and `phoenix_mirror` scenarios run at 51x17 with resizes (70x24 down to 12x5). They fail on any palette change, `shell.run` relaunch, missing window title or saves in the disk root. `NOMONKEY=1 TOUR=1 DUMP=11,13 lua5.2 tests/ccmock.lua phoenix 1` prints the screens (also `BG=Light`, `ACCENT=Teal`, `MENU=1`).
 
 ## 3. Decisions (with reasons), including rejected ideas
 
@@ -217,10 +228,11 @@ The player sends each chunk to receivers with `at` = the server epoch (ms) when 
 
 ### Tests (`tests/ccmock.lua` + `tests/run_all.lua`)
 - **Fake CC:** event/timer simulation, a watchdog, `parallel`, `term`/`window`, `fs`, `settings`, `shell.run` (records relaunches), `textutils` with a **strict** JSON decoder (rejects raw control characters and lone surrogate escapes, like CC or stricter), a DFPWM mock, speakers with buffer timing, monitor `monitor_0`, modem (`isWireless = not setup.wired`), rednet, `pocket`, and HTTP with fake search JSON. The fake JSON includes emoji, Bengali, curly quotes, a Patreon banner, a 1h video, a live stream, a playlist and a half-emoji title. On even seeds every other search fails; on seed%3==0 there's a fake update (9.9.9), whose first download is stale.
-- **Scenarios (16):** `queue, mirror, via_monitor, computer, pocket, medium, monitor, nospeaker, remote, remote_wide, link, link_basic, wired, pocket_nospeaker, pocket_noisy_remote, basic_auto`.
+- **Scenarios (20):** `queue, mirror, via_monitor, computer, pocket, medium, monitor, nospeaker, remote, remote_wide, link, link_basic, wired, pocket_nospeaker, pocket_noisy_remote, basic_auto, phoenix, phoenix_remote, phoenix_link, phoenix_mirror`.
   - Each runs with **seeds 1–5**, with a **45-second** real timeout and 240 seconds simulated.
   - A random "monkey" clicks, taps and types (never `q`).
   - Scripted helpers: `playerScript` + `hostChatter` (including a second idle player), `linkScript` (audio every 2.7s, stops, rxvol, pings, **8-second pauses**), `remoteScript` (a second idle player, ID 4), `queueScript` (asserts 3 songs, ≥2 early downloads, 0 gaps).
+- **Running locally:** `apt-get install lua5.2` works in the Claude sandbox now, so `lua5.2 tests/run_all.lua` (about 35 seconds) can run before pushing.
 - **CI (`.github/workflows/check.yml`):** ubuntu, `lua5.2`, `luac5.2 -p`, `tools/localcheck.py`, version.txt = app version, `lua5.2 tests/run_all.lua`. Then a `release` job (main only): create `v<version>` if it's missing, using `.github/release.md`, and delete `ci-check`.
 
 ### Testing in-game

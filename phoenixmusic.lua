@@ -1,5 +1,5 @@
 --[[
-  Phoenix Music 3.8.1 for CC: Tweaked
+  Phoenix Music 3.8.2 for CC: Tweaked
   (c) 2026 Phoenix Software - https://github.com/MADDXSTUDIOS/phoenix-music
 
   A music player built on terreng's computercraft-streaming-music.
@@ -166,6 +166,21 @@ local LEAD_AHEAD = 3000            -- ms ahead a player with no speaker sends au
 
 -- Small helpers shared by the player, receivers and remotes.
 local P = {}
+-- Running inside Phoenix OS (it gives every app a "phoenix" table). Plain
+-- CraftOS has no such thing, and nothing below changes there.
+P.phoenix = type(phoenix) == "table" and phoenix or nil
+
+-- Phoenix OS shows each window's title on the taskbar: put the song there.
+local last_title
+function P.setTitle(song, idle)
+  if not (P.phoenix and P.phoenix.window and P.phoenix.window.setTitle) then return end
+  local t = song and (song .. " - Phoenix Music") or idle or "Phoenix Music"
+  if t ~= last_title then
+    last_title = t
+    pcall(P.phoenix.window.setTitle, t)
+  end
+end
+
 function P.trim(str)
   return (tostring(str or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
@@ -226,6 +241,9 @@ P.FILE = "phoenixmusic.lua"
 
 -- Where this program lives, so updates and restarts go to the right file.
 P.self_path = (shell and shell.getRunningProgram and shell.getRunningProgram()) or P.FILE
+-- Installed from Phoenix OS's Ember Store (/opt/<app>/main.lua): the store does the updating
+P.from_store = P.phoenix ~= nil and P.self_path:match("^/?opt/[^/]+/main%.lua$") ~= nil
+P.STORE_NOTE = "Updates come from the Ember Store"
 
 function P.rawUrl(name)
   local channel = P.trim(settings.get("phoenix_music.update_channel"))
@@ -259,7 +277,7 @@ end
 -- is what's new. Returns { version, notes, newer } or nil and a reason.
 function P.checkUpdate()
   -- Installed from Phoenix OS's Ember Store: the store keeps it up to date
-  if phoenix and P.self_path:find("opt/", 1, true) then return nil, "Updates come from the Ember Store" end
+  if P.from_store then return nil, P.STORE_NOTE end
   local body = P.fetch(P.rawUrl("version.txt"))
   if not body then return nil, "Couldn't reach GitHub" end
   local lines = {}
@@ -301,6 +319,10 @@ end
 -- Runs this program again (after an update, or to switch modes).
 function P.relaunch(list)
   list = list or {}
+  -- On Phoenix OS a store app isn't run from a shell: open it again as an app
+  -- (a fresh window) and let this one close.
+  local app = P.phoenix and P.phoenix.launch and P.self_path:match("^/?opt/([^/]+)/main%.lua$")
+  if app and P.phoenix.launch(app, table.unpack(list)) then return end
   if shell and shell.run then
     shell.run(P.self_path, table.unpack(list))
   else
@@ -363,6 +385,14 @@ function F.runReceiver(group, pin)
     local w, h = term.getSize()
     term.setBackgroundColour(colours.black)
     term.clear()
+    btns = {}
+    if P.phoenix and (w < 26 or h < 12) then
+      -- A Phoenix OS window can be dragged smaller than anything CC has
+      term.setTextColour(colours.lightGrey)
+      term.setCursorPos(2, math.max(1, math.floor(h / 2)))
+      term.write(((w >= 24 and "Make the window bigger") or "Too small"):sub(1, math.max(1, w - 2)))
+      return
+    end
     term.setCursorPos(2, 2)
     term.setTextColour(accent)
     term.write(APP.name .. " - Speaker Link")
@@ -371,6 +401,7 @@ function F.runReceiver(group, pin)
     term.write(("Link: " .. group .. (pin ~= "" and "  (PIN set)" or "")):sub(1, w - 2))
 
     local active = last_audio and os.clock() - last_audio < 5
+    P.setTitle(active and title and tostring(title) or nil, "Speaker Link - Phoenix Music")
     term.setCursorPos(2, 5)
     if title then
       term.setTextColour(active and accent or colours.lightGrey)
@@ -582,7 +613,8 @@ function F.runReceiver(group, pin)
       if info and info.newer then
         upd, note = info, nil
       elseif by_hand then
-        note = info and ("Up to date (v" .. APP.version .. ")") or "Couldn't check for updates"
+        note = info and ("Up to date (v" .. APP.version .. ")")
+          or (P.from_store and P.STORE_NOTE) or "Couldn't check for updates"
       end
       by_hand = false
       draw()
@@ -622,6 +654,8 @@ function F.runReceiver(group, pin)
         for _, b in ipairs(btns) do
           if y == b.y and x >= b.x and x < b.x + b.w then action = b.action end
         end
+      elseif ev == "term_resize" and P.phoenix then
+        draw() -- Phoenix OS windows can be resized at any time
       end
       if action == "quit" then
         return
@@ -774,10 +808,14 @@ local C = {
   err = colours.red, ok = colours.lime,
 }
 
+-- (Phoenix OS draws every window with one shared palette, so there the
+-- themes use the standard colours instead: see X.applyTheme.)
 local saved_palette = {}
-for c, rgb in pairs(THEME) do
-  saved_palette[c] = { parent.getPaletteColour(c) }
-  parent.setPaletteColour(c, rgb)
+if not P.phoenix then
+  for c, rgb in pairs(THEME) do
+    saved_palette[c] = { parent.getPaletteColour(c) }
+    parent.setPaletteColour(c, rgb)
+  end
 end
 
 function F.restorePalette()
@@ -2076,6 +2114,9 @@ function F.drawControls(y)
   end
 
   F.drawButtonRow(y, transport)
+  -- A short Phoenix OS window: keep the volume on screen rather than these
+  -- (restart, shuffle and loop are still on the keys)
+  if P.phoenix and y + 2 * (BTN_H + 1) > H then return y + BTN_H + 1 end
   F.drawButtonRow(y + BTN_H + 1, { restartBtn, shuffleBtn, loopBtn })
   return y + 2 * (BTN_H + 1)
 end
@@ -2129,14 +2170,16 @@ function F.drawNowPlaying()
   end
 
   local compact = X.compact()
-  X.progress_row = compact and 6 or 7
+  -- Short screens (a Phoenix OS window is 17 rows) drop the spacer rows too
+  local tight = compact or (P.phoenix and H < 19)
+  X.progress_row = tight and 6 or 7
   F.drawProgress(X.progress_row)
-  local vy = F.drawControls(compact and 8 or 9)
+  local vy = F.drawControls(tight and 8 or 9)
   volume_row = vy
   F.drawVolume(vy)
 
   -- Up next / Visualiser: tap the heading to switch between them
-  local y = vy + (compact and 1 or 2)
+  local y = vy + (tight and 1 or 2)
   if y > H then return end
   local upLabel, vizLabel = "Up next", "Visualiser"
   text(2, y, upLabel, X.viz and C.muted or C.text, C.bg)
@@ -2563,8 +2606,9 @@ function F.drawModal()
   local y = by + 4
   for i = 1, shown do
     local opt = opts[i]
-    F.fill(bx + 1, y, bw - 2, 1, C.btn)
-    text(bx + 2, y, F.trunc(opt[1], bw - 4), C.text, C.btn)
+    local ob = C.btn == C.panel and C.bg or C.btn
+    F.fill(bx + 1, y, bw - 2, 1, ob)
+    text(bx + 2, y, F.trunc(opt[1], bw - 4), C.text, ob)
     F.addHit(bx + 1, y, bw - 2, 1, function()
       modal = nil
       opt[2]()
@@ -2587,6 +2631,7 @@ end
 -- player, laid out for the monitor's size, with taps on it working too.
 -- Typing (search, names, PINs) happens on the computer.
 function F.drawFrame()
+  P.setTitle(now_playing and now_playing.name)
   local m = X.mirror
   if m then
     local pW, pH = W, H
@@ -2607,6 +2652,16 @@ function F.drawFrameOn(win)
   term.setCursorBlink(false)
   term.setBackgroundColour(C.bg)
   term.clear()
+
+  -- A Phoenix OS window can be dragged smaller than anything CC has
+  if P.phoenix and (W < 26 or H < 12) then
+    local lines = F.wrap("Make this window bigger to use Phoenix Music", math.max(1, W - 2))
+    for i, l in ipairs(lines) do
+      text(math.max(1, math.floor((W - #l) / 2) + 1), math.max(1, math.floor((H - #lines) / 2)) + i, l, C.muted, C.bg)
+    end
+    win.setVisible(true)
+    return
+  end
 
   F.drawTabs()
   if tab == 1 then F.drawNowPlaying()
@@ -3415,15 +3470,19 @@ X.BACKGROUNDS = {
   { name = "Midnight", bg = 0x0b1020, panel = 0x141b30, btn = 0x232d4a, muted = 0x8590b0, text = 0xe8ecf8 },
   { name = "Light",    bg = 0xf2f3f5, panel = 0xe1e4e9, btn = 0xc9ced6, muted = 0x667085, text = 0x14171c },
 }
+-- On Phoenix OS (no palette changes) each theme picks from the standard colours
+X.BACKGROUNDS[1].phx = { bg = colours.black, panel = colours.grey, btn = colours.grey, muted = colours.lightGrey, text = colours.white }
+X.BACKGROUNDS[2].phx = { bg = colours.grey, panel = colours.black, btn = colours.black, muted = colours.lightGrey, text = colours.white }
+X.BACKGROUNDS[3].phx = { bg = colours.white, panel = colours.lightGrey, btn = colours.lightGrey, muted = colours.grey, text = colours.black }
 X.ACCENTS = {
-  { name = "Orange", rgb = 0xff8a2b },
-  { name = "Blue",   rgb = 0x3d8bfd },
-  { name = "Green",  rgb = 0x3fb950 },
-  { name = "Purple", rgb = 0x9d6bff },
-  { name = "Red",    rgb = 0xf04848 },
-  { name = "Pink",   rgb = 0xff5fa2 },
-  { name = "Gold",   rgb = 0xf2c12e },
-  { name = "Teal",   rgb = 0x22c3b5 },
+  { name = "Orange", rgb = 0xff8a2b, phx = colours.orange },
+  { name = "Blue",   rgb = 0x3d8bfd, phx = colours.blue },
+  { name = "Green",  rgb = 0x3fb950, phx = colours.green },
+  { name = "Purple", rgb = 0x9d6bff, phx = colours.purple },
+  { name = "Red",    rgb = 0xf04848, phx = colours.red },
+  { name = "Pink",   rgb = 0xff5fa2, phx = colours.magenta },
+  { name = "Gold",   rgb = 0xf2c12e, phx = colours.yellow },
+  { name = "Teal",   rgb = 0x22c3b5, phx = colours.cyan },
 }
 
 local function findByName(list, name)
@@ -3438,6 +3497,13 @@ end
 function X.applyTheme()
   local base = findByName(X.BACKGROUNDS, settings.get("phoenix_music.background"))
   local accent = findByName(X.ACCENTS, settings.get("phoenix_music.accent"))
+  if P.phoenix then
+    -- Same themes, built from the 16 standard colours
+    for k, v in pairs(base.phx) do C[k] = v end
+    C.accent = accent.phx
+    F.redraw()
+    return
+  end
   local targets = { win }
   if X.mirror then targets[2] = X.mirror.win end
   for _, w in ipairs(targets) do
@@ -3461,7 +3527,7 @@ function X.openMirror(name)
   local ok = pcall(function()
     mon.setTextScale(tonumber(settings.get("phoenix_music.mirror_scale")) or 0.5)
     local saved = {}
-    for c in pairs(THEME) do saved[c] = { mon.getPaletteColour(c) } end
+    if not P.phoenix then for c in pairs(THEME) do saved[c] = { mon.getPaletteColour(c) } end end
     local mw, mh = mon.getSize()
     X.mirror = { name = name, mon = mon, win = window.create(mon, 1, 1, mw, mh, true), W = mw, H = mh, hits = {}, saved = saved }
   end)
@@ -3787,6 +3853,10 @@ function X.drawSettings()
   -- Updates
   line("Updates", C.accent)
   local u = X.upd
+  if P.from_store then
+    line("Version: v" .. APP.version, C.text)
+    line(P.STORE_NOTE, C.muted)
+  else
   row("Version: ", "v" .. APP.version, "Check", X.requestCheck)
   if u.state == "available" then
     row("New: ", "v" .. u.version, "Update", X.requestInstall, C.accent)
@@ -3798,6 +3868,7 @@ function X.drawSettings()
       installing = "Updating...", error = "Couldn't check: " .. tostring(u.err),
     })[u.state] or ""
     line(msg, C.muted)
+  end
   end
   local branch = settings.get("phoenix_music.update_channel")
   if branch ~= "main" and branch ~= "" then line("Update branch: " .. branch, C.muted) end
@@ -3881,6 +3952,7 @@ function X.runRemote()
     F.fill(1, 1, W, 1, C.panel)
     -- Title bar: the name, or an update to tap; x goes back to the full player
     local u = X.upd
+    P.setTitle(st and st.name, "Remote - Phoenix Music")
     local title, titleFn = G.note .. (W < 30 and " Music Remote" or (" " .. APP.name .. " Remote")), nil
     if u.state == "available" then
       title, titleFn = "Update to v" .. u.version .. " - tap", X.requestInstall
@@ -3909,6 +3981,15 @@ function X.runRemote()
       y = y + 1
       F.button(3, y, " Open the player ", C.bg, C.accent, function() X.switchMode({ "player" }) end)
       F.button(3, y + 2, " Stay as a remote ", C.text, C.btn, function() suggest_player = false end)
+      win.setVisible(true)
+      return
+    end
+
+    if P.phoenix and (W < 26 or H < 12) then
+      local lines = F.wrap("Make this window bigger to use the remote", math.max(1, W - 2))
+      for i, l in ipairs(lines) do
+        text(math.max(1, math.floor((W - #l) / 2) + 1), math.max(1, math.floor((H - #lines) / 2)) + i, l, C.muted, C.bg)
+      end
       win.setVisible(true)
       return
     end
@@ -3943,7 +4024,8 @@ function X.runRemote()
     end
 
     local compact = X.compact()
-    local py = 7
+    local short = P.phoenix and H < 19 -- a short Phoenix OS window
+    local py = short and 6 or 7
 
     -- Progress (moves on between updates while playing)
     local cur = st.pos or 0
@@ -3982,7 +4064,7 @@ function X.runRemote()
       { ICONS.next, C.text, C.btn, function() send("next") end, has },
     }
     local vy
-    local by = 9
+    local by = short and 8 or 9
     if not compact then
       table.insert(transport, 1, restartBtn)
       table.insert(transport, 1, shuffleBtn)
@@ -3991,12 +4073,16 @@ function X.runRemote()
       vy = by + BTN_H + 1
     else
       F.drawButtonRow(by, transport)
-      F.drawButtonRow(by + BTN_H + 1, { restartBtn, shuffleBtn, loopBtn })
-      vy = by + 2 * (BTN_H + 1)
+      if short and by + 2 * (BTN_H + 1) > H - 1 then
+        vy = by + BTN_H + 1 -- no room: keep the volume rather than these
+      else
+        F.drawButtonRow(by + BTN_H + 1, { restartBtn, shuffleBtn, loopBtn })
+        vy = by + 2 * (BTN_H + 1)
+      end
     end
 
     -- Volume
-    if vy < H - 1 then
+    if vy < H - 1 or (short and vy == H - 1) then
       local vol = st.volume or 0
       local pct = st.muted and "Mute" or (math.floor(100 * vol / VOLUME_MAX + 0.5) .. "%")
       pct = string.rep(" ", 4 - #pct) .. pct

@@ -1,3 +1,5 @@
 3.8.2
-Works on Phoenix OS: each user keeps their own playlists
-Installed from the Ember Store? It updates from there
+Works on Phoenix OS (Ember Store)
+Each Phoenix user keeps their own playlists
+Fits Phoenix windows at any size
+Song name shows on the taskbar

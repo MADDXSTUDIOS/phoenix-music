@@ -40,6 +40,10 @@ Needs CC: Tweaked 1.100.0 or newer.
 
 **Updating:** Phoenix Music checks for new versions when it opens and offers to update. You can also check any time under **Settings → Updates**. Your playlists, favourites and settings are kept.
 
+### On Phoenix OS
+
+Phoenix Music is in **Phoenix OS's Ember Store**: install it from there and the store keeps it up to date. It runs in its own window, each user keeps their own playlists and settings, the themes use Phoenix's colours, and the song that's playing shows on the taskbar.
+
 ## Features
 
 - **Search and play** YouTube videos and playlists, or paste a link

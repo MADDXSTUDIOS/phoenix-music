@@ -4,6 +4,7 @@ local scenarios = {
   "queue", "mirror", "via_monitor", "computer", "pocket", "medium", "monitor", "nospeaker",
   "remote", "remote_wide", "link", "link_basic",
   "wired", "pocket_nospeaker", "pocket_noisy_remote", "basic_auto",
+  "phoenix", "phoenix_remote", "phoenix_link", "phoenix_mirror",
 }
 local seeds = { 1, 2, 3, 4, 5 }
 if (os.getenv("SCENARIOS") or "") ~= "" then

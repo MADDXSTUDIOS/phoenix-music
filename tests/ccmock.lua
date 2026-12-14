@@ -6,7 +6,8 @@
 -- crash, or any error the app prints, fails the run.
 --
 -- Usage: lua5.2 tests/ccmock.lua <scenario> <seed>
--- Scenarios: computer, pocket, medium, monitor, nospeaker, remote,
+-- Scenarios: see SETUPS below (computer, pocket, phoenix, ...). Env: NOMONKEY, TOUR,
+--            DUMP=t1,t2 (print the screen), BG, ACCENT, MENU. Older list: computer, pocket, medium, monitor, nospeaker, remote,
 --            remote_wide, link, link_basic
 
 local real_clock = os.clock
@@ -32,6 +33,11 @@ local SETUPS = {
   via_monitor = { w = 57, h = 24, speakers = 1, modem = true, monitor = true, mirror = true, via_monitor = true },
   pocket_nospeaker = { w = 26, h = 20, speakers = 0, modem = true, pocket = true },
   pocket_noisy_remote = { w = 26, h = 20, speakers = 1, modem = true, pocket = true, args = { "remote" } },
+  -- Phoenix OS: installed from the Ember Store, in a window that gets resized
+  phoenix        = { w = 51, h = 17, speakers = 1, modem = true, phoenix = true },
+  phoenix_remote = { w = 51, h = 17, speakers = 0, modem = true, phoenix = true, args = { "remote" } },
+  phoenix_link   = { w = 51, h = 17, speakers = 1, modem = true, phoenix = true, args = { "link" } },
+  phoenix_mirror = { w = 51, h = 17, speakers = 1, modem = true, phoenix = true, monitor = true, mirror = true },
 }
 local setup = assert(SETUPS[scenario], "unknown scenario " .. scenario)
 local SIM_SECONDS = 240
@@ -192,9 +198,33 @@ keys = { left = 203, right = 205, up = 200, down = 208, tab = 15, enter = 28, ba
 local function checkPos(t, what)
   if type(t.cx) ~= "number" or type(t.cy) ~= "number" then error(what .. ": bad cursor position", 3) end
 end
+local palette_calls = 0
+local all_terms = {}
 local function makeTerm(w, h, colour)
-  local t = { cx = 1, cy = 1, fg = colours.white, bg = colours.black }
+  local t = { cx = 1, cy = 1, fg = colours.white, bg = colours.black, cells = {} }
+  all_terms[#all_terms + 1] = t
   function t.getSize() return w, h end
+  function t._resize(nw, nh) w, h = nw, nh end
+  local function put(x, y, ch, fg, bg)
+    if x >= 1 and x <= w and y >= 1 and y <= h then t.cells[y * 1000 + x] = { ch, fg, bg } end
+  end
+  -- What's on screen, as text (and the background colours, as blit codes)
+  function t._dump()
+    local lines = {}
+    for y = 1, h do
+      local a, b = {}, {}
+      for x = 1, w do
+        local c = t.cells[y * 1000 + x]
+        local ch = c and c[1] or " "
+        local byte = ch:byte()
+        if byte < 32 or byte > 126 then ch = "#" end
+        a[#a + 1] = ch
+        b[#b + 1] = c and c[3] or "f"
+      end
+      lines[#lines + 1] = table.concat(a) .. " | " .. table.concat(b)
+    end
+    return table.concat(lines, "\n")
+  end
   function t.setCursorPos(x, y)
     if type(x) ~= "number" or type(y) ~= "number" then error("setCursorPos expects numbers", 2) end
     t.cx, t.cy = x, y
@@ -203,15 +233,26 @@ local function makeTerm(w, h, colour)
   function t.write(s)
     if type(s) ~= "string" and type(s) ~= "number" then error("write expects a string, got " .. type(s), 2) end
     checkPos(t, "write")
-    t.cx = t.cx + #tostring(s)
+    s = tostring(s)
+    local fg, bg = colours.toBlit(t.fg), colours.toBlit(t.bg)
+    for i = 1, #s do put(t.cx + i - 1, t.cy, s:sub(i, i), fg, bg) end
+    t.cx = t.cx + #s
   end
   function t.blit(a, b, c)
     if type(a) ~= "string" or #a ~= #b or #b ~= #c then error("blit: arguments must be strings of equal length", 2) end
     if b:find("[^0-9a-f]") or c:find("[^0-9a-f]") then error("blit: bad colour code", 2) end
+    for i = 1, #a do put(t.cx + i - 1, t.cy, a:sub(i, i), b:sub(i, i), c:sub(i, i)) end
     t.cx = t.cx + #a
   end
-  function t.clear() end
-  function t.clearLine() end
+  function t.clear()
+    local bg = colours.toBlit(t.bg)
+    t.cells = {}
+    for y = 1, h do for x = 1, w do t.cells[y * 1000 + x] = { " ", "0", bg } end end
+  end
+  function t.clearLine()
+    local bg = colours.toBlit(t.bg)
+    for x = 1, w do put(x, t.cy, " ", "0", bg) end
+  end
   function t.scroll() end
   local function setc(field)
     return function(c)
@@ -232,13 +273,14 @@ local function makeTerm(w, h, colour)
   function t.getPaletteColour() return 0, 0, 0 end
   t.getPaletteColor = t.getPaletteColour
   function t.setPaletteColour(c, r)
+    palette_calls = palette_calls + 1
     colours.toBlit(c)
     if type(r) ~= "number" then error("palette colour expected", 2) end
   end
   t.setPaletteColor = t.setPaletteColour
   function t.setVisible() end
   function t.redraw() end
-  function t.reposition() end
+  function t.reposition(x, y, nw, nh) if nw then w, h = nw, nh end end
   function t.setTextScale(s) if type(s) ~= "number" then error("text scale must be a number", 2) end end
   return t
 end
@@ -253,10 +295,13 @@ term = setmetatable({
   return function(...) local f = current[k]; if not f then error("term." .. k .. " missing", 2) end; return f(...) end
 end })
 
+local app_win = nil   -- the app's own full-screen window, for screen dumps
 window = {
   create = function(parent, x, y, w, h)
     if type(parent) ~= "table" then error("window.create: bad parent", 2) end
-    return makeTerm(w, h, parent.isColour())
+    local win = makeTerm(w, h, parent.isColour())
+    if parent == screen then app_win = win end
+    return win
   end,
 }
 
@@ -278,6 +323,8 @@ fs = {
   delete = function(p) files[p] = nil end,
   copy = function(a, b) files[b] = files[a] end,
   getName = function(p) return (p:match("[^/]+$")) or p end,
+  makeDir = function(p) files[p .. "/"] = "" end,
+  isDir = function(p) return files[p .. "/"] ~= nil end,
   open = function(p, mode)
     if mode:sub(1, 1) == "r" then
       if not files[p] then return nil end
@@ -291,15 +338,41 @@ fs = {
     }
   end,
 }
-local prog_path = "phoenixmusic.lua"
+local prog_path = setup.phoenix and "/opt/phoenix-music/main.lua" or "phoenixmusic.lua"
 do
-  local f = assert(io.open(prog_path, "rb"))
+  local f = assert(io.open("phoenixmusic.lua", "rb"))
   files[prog_path] = f:read("*a")
   f:close()
 end
 
+-- Phoenix OS gives every app a "phoenix" table (see Phoenix-OS system/kernel.lua)
+local titles, launched = {}, nil
+if setup.phoenix then
+  phoenix = {
+    version = "0.1.0-dev", edition = "Standard", dev = true,
+    user = function() return "aaron", false end,
+    pid = function() return 7 end,
+    hostname = function() return "computer-1" end,
+    window = {
+      setTitle = function(s)
+        if type(s) ~= "string" then error("setTitle expects a string", 2) end
+        titles[#titles + 1] = s
+      end,
+      getTitle = function() return titles[#titles] end,
+    },
+    launch = function(id, ...)
+      if type(id) ~= "string" then return nil, "No such app" end
+      launched = table.pack(id, ...)
+      return 8
+    end,
+  }
+end
+
 local defs, vals = {}, {}
 if setup.mirror and not setup.via_monitor then vals["phoenix_music.mirror"] = "monitor_0" end
+-- BG=Light / ACCENT=Teal pick a theme (for screen dumps)
+if os.getenv("BG") then vals["phoenix_music.background"] = os.getenv("BG") end
+if os.getenv("ACCENT") then vals["phoenix_music.accent"] = os.getenv("ACCENT") end
 settings = {
   define = function(k, o) defs[k] = o end,
   get = function(k, d)
@@ -694,7 +767,7 @@ end
 -- Random clicks, taps, keys and typing (never "q", which quits)
 local function monkey()
   local chars = { " ", "n", "p", "s", "r", "l", "m", "f", "h", "v", "+", "-", "/", "a", "b", "u", "g" }
-  if scenario:find("^link") or scenario == "basic_auto" then
+  if (setup.args and setup.args[1] == "link") or scenario == "basic_auto" then
     -- Don't let it rename the Link or PIN, or it stops hearing the fake player
     chars = { " ", "+", "-", "a", "b", "+", "-", "u" }
   end
@@ -735,16 +808,33 @@ local function queueScript()
   at(8.5, click(mx, 11))   -- Add to queue
 end
 
+local mode = setup.args and setup.args[1]
 if scenario == "queue" then queueScript()
-elseif scenario:find("^link") or scenario == "basic_auto" then linkScript()
-elseif scenario:find("^remote") then remoteScript()
+elseif mode == "link" or scenario == "basic_auto" then linkScript()
+elseif mode == "remote" then remoteScript()
 else playerScript() end
-if not setup.scripted_only then monkey() end
+
+-- Phoenix OS windows get resized whenever the user likes (and start at 51x17)
+if setup.phoenix then
+  local sizes = { { 70, 24 }, { 51, 17 }, { 39, 13 }, { 26, 20 }, { 20, 8 }, { 12, 5 }, { 51, 17 }, { 82, 30 }, { 51, 17 } }
+  for k, s in ipairs(sizes) do at(15 + k * 23, "_resize", s[1], s[2]) end
+end
+-- DUMP=10,20,30 prints the app's screen at those times (for checking layouts by eye);
+-- TOUR=1 walks through every tab and scrolls Settings, a few seconds apart.
+local dump_at = {}
+for n in (os.getenv("DUMP") or ""):gmatch("[%d%.]+") do dump_at[#dump_at + 1] = tonumber(n) end
+if os.getenv("MENU") then at(9.5, click(10, 4)) end  -- the song menu
+if os.getenv("TOUR") then
+  -- a tab every 2s from 10s (dump at 11, 13, 15...), then Settings scrolled down
+  for k = 1, 5 do at(10 + k * 2, "key", keys.tab) end
+  for k = 1, 60 do at(16 + k * 0.02, "mouse_scroll", 1, 10, 8) end  -- Settings, scrolled to the end
+end
+if not setup.scripted_only and not os.getenv("NOMONKEY") then monkey() end
 
 ---------------------------------------------------------------------------
 -- Run it
 ---------------------------------------------------------------------------
-local chunk, err = loadfile(prog_path)
+local chunk, err = load(files[prog_path], "@" .. prog_path)
 if not chunk then
   fail("doesn't compile: " .. tostring(err))
   os.exit(1)
@@ -771,6 +861,16 @@ while ok and coroutine.status(main) ~= "dead" do
   else
     last_now, same_time = now, 0
   end
+  while dump_at[1] and dump_at[1] <= now do
+    local t = app_win or screen
+    local w, h = t.getSize()
+    print(string.format("---- screen at %.1fs (%dx%d)", table.remove(dump_at, 1), w, h))
+    print(t._dump())
+  end
+  if ev[1] == "_resize" then
+    screen._resize(ev[2], ev[3])
+    ev = table.pack("term_resize")
+  end
   recent[#recent + 1] = string.format("%.3f %s %s", now, tostring(ev[1]), tostring(ev[2]))
   if #recent > 40 then table.remove(recent, 1) end
   if real_clock() > 25 then
@@ -792,8 +892,22 @@ if scenario == "queue" then
   if stats.gaps > 0 then fail("heard " .. stats.gaps .. " gap(s) between songs") end
 end
 
+if setup.phoenix then
+  -- The OS draws every window with one shared palette: changing it is pointless
+  if palette_calls > 0 then fail("changed the palette " .. palette_calls .. " time(s) on Phoenix OS") end
+  if relaunched then fail("relaunched itself with shell.run on Phoenix OS instead of phoenix.launch") end
+  local named = false
+  for _, s in ipairs(titles) do if s:find(" %- Phoenix Music$") then named = true end end
+  if stats.songs > 0 and not named then fail("never put the song in the window title") end
+  if files["/usr/aaron/.config/phoenix-music/library"] == nil and files[".phoenix_library"] then
+    fail("saved the library to the disk root instead of the user's folder")
+  end
+end
+
 local ended = coroutine.status(main) == "dead" and "app quit" or "time up"
 local extra = relaunched and (" (relaunched with: " .. table.concat(relaunched, " ") .. ")") or ""
+if launched then extra = extra .. " (launched " .. table.concat(launched, " ") .. ")" end
+if setup.phoenix and #titles > 0 then extra = extra .. " (title: " .. titles[#titles] .. ")" end
 print(string.format("[%s seed %d] %s after %.0fs sim, %d events; downloads %d (+%d failed), searches %d, "
   .. "speaker chunks %d, link audio sent %d, update downloads %d, early downloads %d, gaps %d%s",
   scenario, seed, ended, now, delivered, stats.songs, stats.failed_songs, stats.searches,

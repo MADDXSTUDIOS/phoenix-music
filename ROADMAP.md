@@ -73,7 +73,8 @@ These come from CC: Tweaked itself (default server config). Server owners can ch
 
 ### 7. Phoenix OS
 *Phoenix OS is still in development and hasn't been released yet.*
-- **Hosted mode**: no palette changes that recolour the whole desktop, no drawing outside its window, settings and playlists in the user's folder, updates through the OS's App Store, and the OS's networking instead of taking over modems.
+- **Done in 3.8.2** (when the `phoenix` global exists): in the Ember Store; saves to `/usr/<user>/.config/phoenix-music/`; updates come from the store; no palette changes (themes use the 16 standard colours); every screen fits a 51x17 window and redraws on resize; the song shows in the window title; mode switches open a new window with `phoenix.launch` instead of `shell.run`.
+- **Still to look at**: using the OS's networking instead of opening modems directly.
 - Must work on **both Standard (local disk only) and enterprise (NAS)** editions.
 - **Background music service** with the window as a remote, plus taskbar controls.
 - Possibly a **Phoenix Core music role** for building-wide audio.
