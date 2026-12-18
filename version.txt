@@ -1,4 +1,5 @@
-3.8.2
+3.8.3
+On Phoenix OS 0.5, the sound panel by the clock shows what's playing, with play/pause, next and previous
 Works on Phoenix OS (Ember Store)
 Each Phoenix user keeps their own playlists
 Fits Phoenix windows at any size

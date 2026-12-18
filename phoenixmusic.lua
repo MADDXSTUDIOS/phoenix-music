@@ -61,7 +61,7 @@ local version = "2.1"
 -- About info (shown on the About tab)
 local APP = {
   name = "Phoenix Music",
-  version = "3.8.2",
+  version = "3.8.3",
   publisher = "Phoenix Software",
   year = "2026",
   original = "computercraft-streaming-music",
@@ -179,6 +179,21 @@ function P.setTitle(song, idle)
     last_title = t
     pcall(P.phoenix.window.setTitle, t)
   end
+end
+
+-- Phoenix OS 0.5+ shows what's playing in the sound panel by the clock, with
+-- play/pause, next and previous. Tell it what's on (only when it changes); its
+-- buttons come back as "phoenix_media" events. Older Phoenix, or plain CraftOS:
+-- nothing happens.
+local last_media
+function P.media(song, artist, playing)
+  local m = P.phoenix and P.phoenix.media
+  if not m then return end
+  local key = tostring(song) .. "|" .. tostring(artist) .. "|" .. tostring(playing)
+  if key == last_media then return end
+  last_media = key
+  if song then pcall(m.set, { title = song, artist = artist, playing = playing })
+  else pcall(m.clear) end
 end
 
 function P.trim(str)
@@ -2632,6 +2647,7 @@ end
 -- Typing (search, names, PINs) happens on the computer.
 function F.drawFrame()
   P.setTitle(now_playing and now_playing.name)
+  P.media(now_playing and now_playing.name, now_playing and now_playing.artist, playing and not paused)
   local m = X.mirror
   if m then
     local pW, pH = W, H
@@ -2816,6 +2832,11 @@ function F.uiLoop()
       local ev, a, b, c = os.pullEvent()
       if ev == "phoenix_quit" then
         return
+      elseif ev == "phoenix_media" then
+        -- the buttons in Phoenix OS's sound panel
+        if a == "toggle" then F.togglePause()
+        elseif a == "next" then F.nextTrack()
+        elseif a == "prev" then F.prevTrack() end
       elseif ev == "mouse_click" and a == 1 then
         F.handleClick(b, c)
       elseif ev == "monitor_touch" and a == monitor_name then
